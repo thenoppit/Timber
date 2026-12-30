@@ -143,6 +143,11 @@ final class SessionStore: ObservableObject {
     @Published var activeLabel: String = ""
     /// Billable flag armed for the session about to be started.
     @Published var activeBillable: Bool = false
+    /// §4: the note being typed for the running session. It rides the session
+    /// into storage when the run stops or is rewound, shows in the history,
+    /// and joins the CSV. Optional and empty by default, so existing data
+    /// keeps loading untouched.
+    @Published var activeNotes: String = ""
     @Published private(set) var activeStart: Date?
     @Published private(set) var pausedAt: Date?
     @Published private(set) var pausedTotal: TimeInterval = 0
@@ -220,6 +225,7 @@ final class SessionStore: ObservableObject {
         let label = activeLabel
         let speciesRaw = speciesActive.rawValue
         let billable = activeBillable
+        let notes = activeNotes
         resetActive()
 
         guard secs > 0 else {
@@ -236,6 +242,7 @@ final class SessionStore: ObservableObject {
             end: end,
             durationSec: secs,
             stage: Growth.stage(forMinutes: Double(secs) / 60),
+            notes: notes,
             billable: billable
         )
         sessions.append(session)
@@ -246,6 +253,29 @@ final class SessionStore: ObservableObject {
     func start(label: String, billable: Bool = false) {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, activeStart == nil else { return }
+
+        // §3: a name that was freed — deleted or archived — is reclaimed as a
+        // FRESH section before the run starts. The search bar's "Start" row
+        // routes here directly, and without this the new section decoded fine
+        // and still never appeared: the old hide mark kept it out of every
+        // list. A name still in use is left exactly as it is.
+        if !liveSectionNames().contains(trimmed.lowercased()) {
+            reclaimSectionName(trimmed)
+            // §3: the reclaimed name starts FRESH in Unfiled — the filing
+            // slot the freed name wore is given up with it, exactly like
+            // the archive slot. Membership keys are exact strings, so the
+            // sweep is case-insensitive; old sessions keep their label.
+            let staleSlots = folderMeta.membership.keys.filter {
+                $0.caseInsensitiveCompare(trimmed) == .orderedSame
+            }
+            for key in staleSlots { folderMeta.membership[key] = nil }
+            let alreadyFresh = folderMeta.freshSections.contains {
+                $0.caseInsensitiveCompare(trimmed) == .orderedSame
+            }
+            if !alreadyFresh { folderMeta.freshSections.append(trimmed) }
+            saveFolders()
+        }
+
         activeLabel = trimmed
         activeBillable = billable
         activeStart = Date()
@@ -279,6 +309,7 @@ final class SessionStore: ObservableObject {
             end: Date(),
             durationSec: Int(e),
             stage: Growth.stage(forMinutes: e / 60),
+            notes: activeNotes,
             billable: activeBillable
         )
         sessions.append(session)
@@ -296,6 +327,7 @@ final class SessionStore: ObservableObject {
         activeStart = nil
         activeLabel = ""
         activeBillable = false
+        activeNotes = ""
         pausedAt = nil
         pausedTotal = 0
         stopTicker()
@@ -701,6 +733,14 @@ final class SessionStore: ObservableObject {
         // A section's identity IS its name (there is no id), so reusing a freed
         // name necessarily reuses its archive slot. Noted as a consequence.
         reclaimSectionName(t)
+        // §3: give up the filing slot(s) the freed name wore — membership
+        // keys are exact strings, so the sweep is case-insensitive. A
+        // caller that names a folder still gets one: that assignment
+        // lands after this.
+        let staleSlots = folderMeta.membership.keys.filter {
+            $0.caseInsensitiveCompare(t) == .orderedSame
+        }
+        for key in staleSlots { folderMeta.membership[key] = nil }
         let alreadyFresh = folderMeta.freshSections.contains {
             $0.caseInsensitiveCompare(t) == .orderedSame
         }
@@ -1070,7 +1110,11 @@ final class SessionStore: ObservableObject {
     /// One row per session, stable column order so a spreadsheet keeps its
     /// columns. Plain RFC4180-ish quoting: a field is quoted when it holds a
     /// comma, a quote or a newline, and embedded quotes are doubled.
-    func csvText() -> String {
+    func csvText() -> String { csvText(sessions: sessions) }
+
+    /// §2: the same columns over any chosen rows — the export picker hands in
+    /// the range and sections it built, so the format lives in one place.
+    func csvText(sessions rows: [FocusSession]) -> String {
         func q(_ s: String) -> String {
             s.contains(",") || s.contains("\"") || s.contains("\n")
                 ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
@@ -1079,10 +1123,10 @@ final class SessionStore: ObservableObject {
         let dayFmt = DateFormatter();  dayFmt.dateFormat = "yyyy-MM-dd"
         let timeFmt = DateFormatter(); timeFmt.dateFormat = "HH:mm"
 
-        var rows = ["date,start,end,duration_min,label,notes,billable,rate_per_hour,earnings"]
-        for s in sessions.sorted(by: { $0.start < $1.start }) {
+        var lines = ["date,start,end,duration_min,label,notes,billable,rate_per_hour,earnings"]
+        for s in rows.sorted(by: { $0.start < $1.start }) {
             let rate = categoryMeta.rates[s.label]
-            rows.append([
+            lines.append([
                 dayFmt.string(from: s.start),
                 timeFmt.string(from: s.start),
                 timeFmt.string(from: s.end),
@@ -1094,13 +1138,22 @@ final class SessionStore: ObservableObject {
                 String(format: "%.2f", earnings(for: s)),
             ].joined(separator: ","))
         }
-        return rows.joined(separator: "\n") + "\n"
+        return lines.joined(separator: "\n") + "\n"
     }
 
     @discardableResult
     func writeCSV(to url: URL) -> Bool {
         do {
             try csvText().write(to: url, atomically: true, encoding: .utf8)
+            return true
+        } catch { return false }
+    }
+
+    /// §2: write exactly the rows the export picker selected.
+    @discardableResult
+    func writeCSV(to url: URL, rows: [FocusSession]) -> Bool {
+        do {
+            try csvText(sessions: rows).write(to: url, atomically: true, encoding: .utf8)
             return true
         } catch { return false }
     }

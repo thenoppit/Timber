@@ -349,7 +349,7 @@ struct DropdownView: View {
             HStack(spacing: 8) {
                 Button(store.isPaused ? "Resume" : "Pause") { store.togglePause() }
                     .controlSize(.small)
-                Button("Stop & plant") { store.stop() }
+                Button("Stop & plant") { store.stop(); WeeklySummaryScheduler.rearm(from: store) }
                     .buttonStyle(.borderedProminent)
                     .tint(wood)
                     .controlSize(.small)
@@ -359,6 +359,18 @@ struct DropdownView: View {
                     .font(Theme.body(11))
                     .foregroundStyle(Theme.creamFaint)
                 Spacer()
+            }
+
+            // §4: a little note for THIS run — it rides the session into
+            // storage when it stops, shows in the history, and joins the CSV.
+            HStack(spacing: 6) {
+                Image(systemName: "note.text")
+                    .font(Theme.symbol(9))
+                    .foregroundStyle(Theme.creamFaint)
+                TextField("Note — saved with the session", text: $store.activeNotes)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .font(Theme.body(10))
             }
         }
     }
@@ -588,6 +600,7 @@ struct DropdownView: View {
         let t = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         store.start(label: t, billable: billableArmed)
+        WeeklySummaryScheduler.rearm(from: store)   // §3c: the week grew a run
         draft = ""
     }
 

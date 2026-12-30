@@ -84,6 +84,8 @@ struct HistoryView: View {
             // either of them would be a lie.
             if lens != .reports && !searching { weekStepper }
 
+            milestoneStrip
+
             if let id = editingID, let s = store.sessions.first(where: { $0.id == id }) {
                 SessionEditView(session: s) { editingID = nil }
             } else if searching {
@@ -139,6 +141,34 @@ struct HistoryView: View {
                 .offset(x: 12, y: min(max(ctxY - 8, 0), cardClamp))
                 .zIndex(10)
             }
+        }
+    }
+
+    // MARK: §3c — milestones
+
+    /// A row of pixel squares: filled once earned, hollow otherwise, each
+    /// square's tooltip naming the milestone and, when it is still locked,
+    /// what it wants. Pure derivation from the log — the strip cannot drift
+    /// from the sessions it counts because nothing is stored between them.
+    private var milestoneStrip: some View {
+        let stats = AchievementBook.stats(from: store)
+        let unlocked = AchievementBook.unlockedIDs(stats)
+        return HStack(spacing: 4) {
+            Text("Milestones")
+                .font(Theme.body(9, .semibold))
+                .foregroundStyle(Theme.creamFaint)
+            ForEach(AchievementBook.all) { a in
+                Rectangle()
+                    .fill(unlocked.contains(a.id) ? Theme.leafDeep : Theme.stroke)
+                    .frame(width: 7, height: 7)
+                    .help(unlocked.contains(a.id)
+                        ? "\(a.name) — earned"
+                        : "\(a.name) — \(a.hint)")
+            }
+            Spacer()
+            Text("\(unlocked.count) / \(AchievementBook.all.count)")
+                .font(Theme.body(9))
+                .foregroundStyle(Theme.creamFaint)
         }
     }
 

@@ -27,6 +27,13 @@ APP_SOURCES=(
   Sources/SettingsView.swift
   Sources/AppControl.swift
   Sources/ForestScene.swift
+  # §3c: the weekly summary notification and the milestone book. The
+  # scheduler only runs from the app; the text builder is pinned headless.
+  Sources/WeeklySummary.swift
+  Sources/Achievements.swift
+  # §2: the export picker — range maths, section totals, and the window.
+  # Pure plan maths, so it rides in the test list too.
+  Sources/ExportPicker.swift
 )
 TEST_SOURCES=(
   Sources/SessionStore.swift
@@ -45,10 +52,18 @@ TEST_SOURCES=(
   # §3: the scene builder is pure — grids in, NSImage out — so the weekly
   # forest can be asserted headlessly rather than eyeballed.
   Sources/ForestScene.swift
+  # §3c: the milestone book is pure derivation and the summary's text
+  # builder is pinned by the selftest — both compile headless.
+  Sources/Achievements.swift
+  Sources/WeeklySummary.swift
   Sources/AppControl.swift
+  # §1–§5: the ask's wording and the picker's plan maths — pure and
+  # pinned; IdleWatcher's SettingsStore rides along, self-contained.
+  Sources/IdleWatcher.swift
+  Sources/ExportPicker.swift
   Sources/SelfTest.swift
 )
-FW=(-framework AppKit -framework SwiftUI)
+FW=(-framework AppKit -framework SwiftUI -framework UserNotifications)
 
 APP="Timber.app"
 echo "==> Assembling $APP"

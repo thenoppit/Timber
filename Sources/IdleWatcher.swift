@@ -87,6 +87,10 @@ final class IdleWatcher {
     func start() {
         guard timer == nil else { return }
         centre.delegate = NotifDelegate.shared
+        // §1: register the ask-with-two-buttons category once, at start —
+        // without it the request carries no buttons and the ask is a banner
+        // with nowhere to answer.
+        centre.setNotificationCategories([RewindActions.category])
         let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -146,9 +150,12 @@ final class IdleWatcher {
         let mins = Int((idle / 60).rounded())
 
         let body = UNMutableNotificationContent()
-        body.title = "You've been inactive since \(when)"
-        body.body = "\(label) has been running for \(mins) min with no input. "
-            + "Put the timer back to \(when), or ignore it?"
+        // §1: an ask, not an order. The title says when inactivity started;
+        // the body offers the choice; the two buttons carry it out.
+        body.title = Self.offerTitle(when)
+        body.body = Self.offerBody(since: when, label: label, minutes: mins)
+        // §1: the buttons only render when the request names the category.
+        body.categoryIdentifier = NotifDelegate.rewindCategory
         body.sound = nil
         var ui = [String: String]()
         // Strings only: a Codable payload would need a decoding type here for
@@ -161,6 +168,17 @@ final class IdleWatcher {
         let req = UNNotificationRequest(identifier: "timber.idle.\(Int(since.timeIntervalSince1970))",
                                         content: body, trigger: nil)
         centre.add(req) { _ in }
+    }
+
+    // MARK: §1 The ask's wording — pure so the selftest can pin it.
+
+    /// "Inactive since 14:32"
+    static func offerTitle(_ when: String) -> String { "Inactive since \(when)" }
+
+    /// The body of the ask: the choice first, then what has been running.
+    static func offerBody(since _: String, label: String, minutes: Int) -> String {
+        "Stop the timer there, or keep it running? — \(label) has been running "
+            + "\(minutes) min with no input."
     }
 }
 
@@ -208,16 +226,19 @@ final class NotifDelegate: NSObject, UNUserNotificationCenterDelegate {
 enum RewindActions {
     static let rewind = "TIMBER_REWIND_TIMER"
     static let ignore = "TIMBER_IGNORE"
+    /// §1: the two buttons of the ask, named for what they do.
+    static let rewindTitle = "Stop at last seen"
+    static let ignoreTitle = "Ignore"
 
     static var category: UNNotificationCategory {
         UNNotificationCategory(
             identifier: NotifDelegate.rewindCategory,
             actions: [
                 UNNotificationAction(identifier: rewind,
-                                     title: "Rewind timer",
+                                     title: rewindTitle,
                                      options: [.foreground]),
                 UNNotificationAction(identifier: ignore,
-                                     title: "Ignore",
+                                     title: ignoreTitle,
                                      options: []),
             ],
             intentIdentifiers: [],

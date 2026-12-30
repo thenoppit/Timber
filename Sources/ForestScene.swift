@@ -57,6 +57,9 @@ struct ForestPalette {
     let bush: NSColor
     let bushShade: NSColor
     let bushSnow: NSColor
+    let bushFruit: NSColor    // the bush's berry. Its own field, not `touch`:
+                              // it sits inside the bush body, so it must clear
+                              // the bush and bush shade it grows in, per season.
     let grass: NSColor        // blades pushing through; muted in winter
     let accent: NSColor       // the season's vivid ground spot — spare slot;
                               // §4 moved the weather pixel to `touch` below
@@ -86,6 +89,7 @@ struct ForestPalette {
                 bush: PixelSprite.hex(0x3D5A4A),
                 bushShade: PixelSprite.hex(0x2A4034),
                 bushSnow: PixelSprite.hex(0xFFFFFF),
+                bushFruit: PixelSprite.hex(0xFF8080),
                 grass: PixelSprite.hex(0x3D5A4A),
                 accent: PixelSprite.hex(0xCC0000),
                 // Winter's own weather is the snow already drawn above, so
@@ -108,6 +112,7 @@ struct ForestPalette {
                 bush: PixelSprite.hex(0x5AA832),
                 bushShade: PixelSprite.hex(0x3D8C1E),
                 bushSnow: PixelSprite.hex(0xFFB3C1),
+                bushFruit: PixelSprite.hex(0xFFD6E7),
                 grass: PixelSprite.hex(0x3D8C1E),
                 accent: PixelSprite.hex(0xFF91A4),
                 // Measured: the blossom pink above is 0.031 luminance from
@@ -131,6 +136,7 @@ struct ForestPalette {
                 bush: PixelSprite.hex(0x3A8A22),
                 bushShade: PixelSprite.hex(0x1E6B1E),
                 bushSnow: PixelSprite.hex(0xBFE86A),
+                bushFruit: PixelSprite.hex(0xFFB347),
                 grass: PixelSprite.hex(0x1E6B1E),
                 accent: PixelSprite.hex(0xFF8C42),
                 // Fireflies are placed over the GRASS, not the sky — summer's
@@ -154,6 +160,7 @@ struct ForestPalette {
                 bush: PixelSprite.hex(0xAA3300),
                 bushShade: PixelSprite.hex(0x882200),
                 bushSnow: PixelSprite.hex(0xFF8800),
+                bushFruit: PixelSprite.hex(0xFF8080),
                 grass: PixelSprite.hex(0x884418),
                 accent: PixelSprite.hex(0xFFD700),
                 // Leaves fall against the DARK upper sky, where gold clears by
@@ -175,21 +182,13 @@ enum ForestScene {
 
     private static var cache: [String: NSImage] = [:]
 
-    /// The backdrop for one day: sky, far tree line, ground and scenery.
-    ///
-    /// `day` varies the scenery placement so seven columns do not read as the
-    /// same picture seven times — the layout is fixed (that is the Stardew
-    /// rule: same tiles, same places) but the scatter is not.
-    static func backdrop(season: ForestSeason, day: Int, scale: Int, drift: Int = 0) -> NSImage {
-        // §4: every season now carries a little weather, so every season drifts.
-        // The phase is still folded into the cache key, which is what keeps the
-        // cost bounded: four phases per season per day, shared by all seven
-        // columns because they all read the same beat. A moving sky is a
-        // dictionary hit after the first four renders, not a redraw.
-        let d = ((drift % 4) + 4) % 4
-        let key = "scene|\(season.rawValue)|\(day)|\(scale)|\(d)"
-        if let hit = cache[key] { return hit }
 
+    /// The scene's character grid before it is coloured — sky, far tree
+    /// line, ground, scenery, weather and, since §3c, ambient life. Hoisted
+    /// out of `backdrop` so the selftest can assert on the REAL builder,
+    /// not a copy of it.
+    static func rows(season: ForestSeason, day: Int, drift: Int) -> [String] {
+        let d = ((drift % 4) + 4) % 4
         let p = ForestPalette.forSeason(season)
         var rows = [String](repeating: String(repeating: ".", count: width), count: height)
 
@@ -252,12 +251,13 @@ enum ForestScene {
         //    other three get their own, because a forest that only changes
         //    COLOUR with the season reads as a recolour rather than as a year.
         //
-        //    One character, `R`, one meaning per season: it maps to the
-        //    palette's accent, which is already blossom-pink in spring, warm
-        //    orange in summer and gold in autumn. Positions come from small
-        //    multipliers rather than a stride, for the same reason the flakes
-        //    use them — a stride lines the pixels up into a band, and a band
-        //    reads as a stripe instead of as weather.
+        //    One character, `R`, one meaning: the season's weather pixel,
+        //    coloured by `touch` — deep rose in spring, pale gold over the
+        //    summer grass, amber against autumn's dark upper sky. Base
+        //    spacing is stride 9, coprime with the 22-column width, so the
+        //    particles land in distinct columns; a stride sharing a factor
+        //    with the width — 11 did — collapses them into two, and the
+        //    small drift multipliers keep a band from reading as a stripe.
         //
         //    Stamped last so nothing paints over it: these are in the air
         //    between the scene and the eye.
@@ -282,15 +282,93 @@ enum ForestScene {
                 default:                                       // spring
                     fy = 2 + (i * 3 + day * 2) % (horizon - 4) // 2…13, whole air
                 }
-                let base = (i * 11 + day * 5) % width
+                let base = (i * 9 + day * 5) % width
                 let fx = (base + d * (1 + i % 3) + width * 4) % width
                 rows[fy] = replace(rows[fy], at: fx, with: "R")
             }
         }
-        // One character, one meaning. Scenery used to borrow the ground's
-        // letters and the two collided; a duplicated dictionary key is worse
-        // than a wrong colour because it is undefined which one wins.
-        let pal: [Character: NSColor] = [
+
+        // 6. §3c ambient life — birds and butterflies, stamped into the same
+        //    cached grid on the same drift phase as the weather: no new timer,
+        //    no new redraw, a handful of characters per phase. Winter gets
+        //    none; the snow is winter's ambient life.
+        let flap = d % 2 == 0
+        switch season {
+        case .spring:
+            // Gulls in the top two rows — the petal band starts at row 2, so
+            // a bird never crosses a petal. The tree line's green clears the
+            // pale sky top by 0.27 and the dithered sky mid by 0.38.
+            for i in 0..<2 {
+                let x = (i * 9 + day * 5 + d * 2) % (width - 2)
+                stamp(&rows, flap ? birdUp : birdDown, atX: x, y: (i + d) % 2)
+            }
+            // Butterflies low over the lit ground, right above the bush — the
+            // bush starts at row 18, so a moth at row 16 owns rows 16-17,
+            // pure ground-top, and the petal rose clears it by 0.27.
+            for i in 0..<2 {
+                let x = (i * 7 + day * 3 + d) % (width - 2)
+                stamp(&rows, flap ? mothOpen : mothClosed, atX: x, y: horizon)
+            }
+        case .summer:
+            // Butterflies high in the dusk sky. Fireflies own rows 16-21 and
+            // the tree line rows 11+, so the top rows are theirs alone; a
+            // moth at row 1 owns rows 0-2, all sky, and the firefly gold
+            // clears the sky top by 0.48 and the dithered mid by 0.31.
+            for i in 0..<2 {
+                let x = (i * 7 + day * 3 + d) % (width - 2)
+                stamp(&rows, flap ? mothOpen : mothClosed, atX: x, y: (i + d) % 2)
+            }
+        case .fall:
+            // Birds crossing the indigo above the leaf band — the cap's
+            // maple orange clears the sky top by 0.49 and the dithered sky
+            // mid by 0.34, and at rows 0-1 it never meets the leaf gold it
+            // would otherwise blur against.
+            for i in 0..<2 {
+                let x = (i * 9 + day * 5 + d * 2) % (width - 2)
+                stamp(&rows, flap ? birdUpFall : birdDownFall, atX: x, y: (i + d) % 2)
+            }
+        case .winter:
+            break
+        }
+
+        return rows
+    }
+
+    /// The backdrop for one day: sky, far tree line, ground and scenery.
+    ///
+    /// `day` varies the scenery placement so seven columns do not read as the
+    /// same picture seven times — the layout is fixed (that is the Stardew
+    /// rule: same tiles, same places) but the scatter is not.
+    static func backdrop(season: ForestSeason, day: Int, scale: Int, drift: Int = 0) -> NSImage {
+        // §4: every season now carries a little weather, so every season drifts.
+        // The phase is still folded into the cache key, which is what keeps the
+        // cost bounded: four phases per season per day, shared by all seven
+        // columns because they all read the same beat. A moving sky is a
+        // dictionary hit after the first four renders, not a redraw.
+        let d = ((drift % 4) + 4) % 4
+        let key = "scene|\(season.rawValue)|\(day)|\(scale)|\(d)"
+        if let hit = cache[key] { return hit }
+
+        let grid = rows(season: season, day: day, drift: d)
+        let p = ForestPalette.forSeason(season)
+        let img = PixelSprite.image(grid: grid, palette: scenePalette(p),
+                                    scale: scale, key: key)
+        cache[key] = img
+        return img
+    }
+
+    // MARK: The character map
+    //
+    // One character, one meaning. Scenery used to borrow the ground's
+    // letters and the two collided; a duplicated dictionary key is worse
+    // than a wrong colour because it is undefined which one wins.
+    //
+    // Hoisted out of `backdrop` so the ground strip is coloured from the
+    // *same* fields — a second ground vocabulary drifts out of sync the
+    // first time a season colour changes.
+
+    static func scenePalette(_ p: ForestPalette) -> [Character: NSColor] {
+        [
             "A": p.skyTop, "B": p.skyMid, "C": p.skyLow,       // sky, three values
             "L": p.farTree, "l": p.farTreeHi,                   // far tree line
             "T": p.groundTop,                                   // lit ground
@@ -298,13 +376,17 @@ enum ForestScene {
             "W": p.groundWarm,                                  // amber, off-scene light
             "N": p.bushSnow,                                    // snow / blossom highlight
             "V": p.bush, "v": p.bushShade,                      // bush
+            "F": p.bushFruit,                                    // the bush's berry
             "G": p.grass, "g": p.grass,                          // grass tuft
             "M": p.groundMid, "m": p.groundShade,               // stone
             "R": p.touch,                                       // the season's weather
+            // §3c ambient life: the gulls wear the tree line's letter, the
+            // fall birds the cap's, the moths the weather's — one character
+            // per season's colour, so the map never needs a season switch.
+            "K": p.farTree,
+            "J": p.bushSnow,
+            "Y": p.touch,
         ]
-        let img = PixelSprite.image(grid: rows, palette: pal, scale: scale, key: key)
-        cache[key] = img
-        return img
     }
 
     // MARK: Ground
@@ -357,6 +439,85 @@ enum ForestScene {
         }
     }
 
+    // MARK: §5 — Ambient life for the detail window's sky box
+
+    /// §5: the birds over the detail window's tree — gulls in spring and
+    /// summer, fall birds in autumn, none in winter (the snow is winter's
+    /// ambient life, the same rule the forest scene plays by). The same
+    /// motif grids and the same palette as the scene, at the tree's scale.
+    /// Deterministic per season and day: the same day wears the same sky.
+    static func ambientBirds(season: ForestSeason, day: Int) -> [(x: Int, y: Int, flap: Bool)] {
+        guard season != .winter else { return [] }
+        var seed = UInt64(day &+ 1) &* 2654435761 &+ seasonSalt(season)
+        func next() -> UInt64 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return seed >> 33
+        }
+        let n = 1 + Int(next() % 2)   // one or two birds
+        var out: [(x: Int, y: Int, flap: Bool)] = []
+        for _ in 0..<n {
+            // Top of the 14-row box only — clear of where the crown reaches.
+            out.append((x: Int(next() % 18), y: Int(next() % 5), flap: next() % 2 == 0))
+        }
+        return out
+    }
+
+    /// §5: the season's weather over the tree — petals, fireflies, leaves,
+    /// snow. The scene's own "R" character, so the season's palette colours
+    /// it; four to six motes, deterministic per season and day.
+    static func ambientWeather(season: ForestSeason, day: Int) -> [(x: Int, y: Int)] {
+        var seed = UInt64(day &+ 17) &* 2654435761 &+ seasonSalt(season)
+        func next() -> UInt64 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return seed >> 33
+        }
+        let n = 4 + Int(next() % 3)
+        var out: [(x: Int, y: Int)] = []
+        for _ in 0..<n {
+            out.append((x: Int(next() % 23), y: Int(next() % 13)))
+        }
+        return out
+    }
+
+    private static func seasonSalt(_ season: ForestSeason) -> UInt64 {
+        switch season {
+        case .spring: return 101
+        case .summer: return 202
+        case .fall:   return 303
+        case .winter: return 404
+        }
+    }
+
+    /// §5: the overlay plate — a 24×14 sky box at the tree's own scale,
+    /// birds and weather stamped in, everything else clear so the window's
+    /// gradient shows through. Cached like every other scene image.
+    static func ambientOverlay(season: ForestSeason, day: Int, scale: Int) -> NSImage {
+        let key = "ambient|\(season.rawValue)|\(day)|\(scale)"
+        if let hit = cache[key] { return hit }
+        var rows = [String](repeating: String(repeating: " ", count: 24), count: 14)
+        let pal = scenePalette(ForestPalette.forSeason(season))
+        for b in ambientBirds(season: season, day: day) {
+            let grid: [String]
+            if season == .fall {
+                grid = b.flap ? birdUpFall : birdDownFall
+            } else {
+                grid = b.flap ? birdUp : birdDown
+            }
+            stamp(&rows, grid, atX: b.x, y: b.y)
+        }
+        for w in ambientWeather(season: season, day: day) {
+            var chars = Array(rows[w.y])
+            if w.x < chars.count {
+                chars[w.x] = "R"
+                rows[w.y] = String(chars)
+            }
+        }
+        let img = PixelSprite.image(grid: rows, palette: pal, scale: scale, key: key)
+        cache[key] = img
+        return img
+    }
+
+
     // MARK: Scenery grids
     //
     // Small, round-cornered, and outlined in a dark version of their own
@@ -372,13 +533,15 @@ enum ForestScene {
         "...l...",
     ]
 
-    /// A snow-capped bush. `R` is the one vivid pixel.
+    /// A snow-capped bush. `F` is the one vivid pixel — a berry set inside
+    /// the body, never on the silhouette edge, so it is read against the
+    /// bush it grows on and not against the ground or the snow cap.
     private static let bush: [String] = [
         "..NNN..",
         ".VNNNV.",
-        "VVvRVVv",
-        ".VvVvV.",
-        "..vvR..",
+        "VFvVVVv",
+        ".VvFvV.",
+        "..vv...",
     ]
 
     /// A grass tuft pushing through the snow — one connected clump, not loose
@@ -396,6 +559,33 @@ enum ForestScene {
         "MMmMM",
         ".mmm.",
     ]
+    // §3c: ambient life — the smallest possible sprites. A bird is a single
+    // row that spreads its wings on the up-beat and folds them on the
+    // down-beat; a moth is two wing pairs that close to a single body. Three
+    // by one (two for the moth): a whole flock costs fewer pixels than the
+    // hero tree's shadow — and stays inside the row band it was measured
+    // against, which a two-row bird would spill out of.
+    private static let birdUp: [String] = [
+        "K.K",
+    ]
+    private static let birdDown: [String] = [
+        ".K.",
+    ]
+    private static let birdUpFall: [String] = [
+        "J.J",
+    ]
+    private static let birdDownFall: [String] = [
+        ".J.",
+    ]
+    private static let mothOpen: [String] = [
+        "Y.Y",
+        "Y.Y",
+    ]
+    private static let mothClosed: [String] = [
+        ".Y.",
+        ".Y.",
+    ]
+
     /// The day's tree, with snow capping every upward-facing surface — which
     /// is what "snow on the ground AND the trees" asks for, and what makes a
     /// summer-green canopy sit in a winter scene without looking pasted in.
@@ -442,6 +632,59 @@ enum ForestScene {
         let pal = species.palette.merging(["N": ForestPalette.forSeason(.winter).bushSnow]) { _, new in new }
         let img = PixelSprite.image(grid: rows, palette: pal, scale: scale,
                                     sway: sway, key: key)
+        return img
+    }
+
+    // MARK: Ground strip — the standalone showcase
+
+    /// The ground a standalone tree stands on: the backdrop's own depth bands
+    /// at the backdrop's own scale.
+    ///
+    /// Sized against the *frame*, not the sprite. 24 columns at scale 4 is
+    /// 96 px, exactly the width of TreeDetail's tree frame, and 4 rows is
+    /// 16 px under the tallest ladder rung (oak4, 20 rows = 80 px), which is
+    /// the whole 96 px frame with nothing to spare.
+    static let stripWidth = 24
+    static let stripRows = 4
+
+    /// The strip before its tufts, so the selftest can measure every tuft
+    /// pixel against the exact colour it replaces rather than against a
+    /// generic accent.
+    static func groundBase(season: ForestSeason) -> [String] {
+        let depths = [0, 3, 5, 6]
+        return (0..<depths.count).map { y in
+            String((0..<stripWidth).map { x in
+                groundChar(x: x, y: y, depth: depths[y], season: season)
+            })
+        }
+    }
+
+    /// Four rows of seasonal ground, tufts on the lit surface row.
+    ///
+    /// Tuft columns 2/10/18 were measured, not eyeballed: they keep all three
+    /// 5-wide tufts whole inside 24 columns, and they hold their worst season
+    /// at 11 of 36 pixels clearing the ground by 0.25. The neighbouring
+    /// 1/9/17 wins winter alone (22 of 36 against 21) and then collapses to
+    /// 2 of 36 in spring and fall, so 2/10/18 is the placement (see §3d).
+    static let groundRows: [String] = [
+            "TTTTNTTTTTTTNTTTTTTTNTTT",
+            "TTTNGNTdTTTNGNTdTTTNGNTd",
+            "TWNGGGNTTTNGGGNTTTNGGGNT",
+            "WDDgggWDDdDgggDdDDdgggDD",
+    ]
+
+    /// The ground strip as an image, cached like every other scene.
+    ///
+    /// No `day` in the key on purpose: the strip is the fixed layout, the
+    /// Stardew rule of same tiles in same places. Four seasons times one
+    /// scale is four cached images, and a redraw is a dictionary hit.
+    static func groundStrip(season: ForestSeason, scale: Int) -> NSImage {
+        let key = "strip|\(season.rawValue)|\(scale)"
+        if let hit = cache[key] { return hit }
+        let img = PixelSprite.image(grid: groundRows,
+                                    palette: scenePalette(ForestPalette.forSeason(season)),
+                                    scale: scale, key: key)
+        cache[key] = img
         return img
     }
 }

@@ -177,7 +177,7 @@ struct ReportsView: View {
 
     private var exportButton: some View {
         Button {
-            exportCSV()
+            ExportPickerWindow.present(store: store)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "square.and.arrow.up")
@@ -191,19 +191,7 @@ struct ReportsView: View {
             .background(Theme.surface.opacity(0.6), in: Capsule())
         }
         .buttonStyle(.plain)
-        .help("Export every session to a CSV file")
+        .help("Pick a range and sections, then export")
     }
 
-    /// NSSavePanel rather than a hardcoded path: the user picks where the file
-    /// goes, and nothing is written until they say so.
-    private func exportCSV() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "timber-sessions.csv"
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            store.writeCSV(to: url)
-        }
-    }
 }

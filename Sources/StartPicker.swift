@@ -292,6 +292,7 @@ enum StartPickerWindow {
     /// so the main-actor isolation is stated once, not at the call site.
     private static func pick(_ label: String, store: SessionStore, billable: Bool) {
         store.start(label: label, billable: billable)
+        WeeklySummaryScheduler.rearm(from: store)   // §3c: the week grew a run
         window?.orderOut(nil)
     }
 }

@@ -61,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         bindIcon()
         installRightClickMenu()
         installIdleWatcher()
+        // §3c: arm the weekly summary — Sunday evening the forest counts
+        // itself. Re-armed after every start and stop, so the numbers are
+        // never more than a session stale.
+        WeeklySummaryScheduler.rearm(from: store)
 
         // Verification hook: TIMBER_AUTOOPEN=1 opens the panel shortly after launch.
         if ProcessInfo.processInfo.environment["TIMBER_AUTOOPEN"] != nil {

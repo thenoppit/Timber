@@ -156,7 +156,7 @@ struct SettingsView: View {
                     NSWorkspace.shared.open(settings.dataDirURL)
                 }
                 smallButton("Export CSV", symbol: "square.and.arrow.up") {
-                    SettingsExport.export(store: store)
+                    ExportPickerWindow.present(store: store)
                 }
                 Spacer()
                 Text("\(store.sessions.count) sessions")
@@ -428,25 +428,6 @@ enum SettingsExport {
         return h > 0 ? "\(h)h \(String(format: "%2d", m))m" : "\(m)m"
     }
 
-    /// Same columns as the Reports lens, so a file exported from either place
-    /// looks the same.
-    static func export(store: SessionStore) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "timber-sessions.csv"
-        panel.begin { resp in
-            guard resp == .OK, let url = panel.url else { return }
-            var rows = ["start,end,label,folder,minutes,billable,stage,notes"]
-            let f = ISO8601DateFormatter()
-            for s in store.sessions.sorted(by: { $0.start < $1.start }) {
-                let folder = store.folderName(for: s.label) ?? ""
-                let mins = String(format: "%.2f", Double(s.durationSec) / 60)
-                let note = s.notes.replacingOccurrences(of: "\"", with: "\"\"")
-                rows.append("\"\(f.string(from: s.start))\",\"\(f.string(from: s.end))\",\"\(s.label.replacingOccurrences(of: "\"", with: "\"\""))\",\"\(folder.replacingOccurrences(of: "\"", with: "\"\""))\",\(mins),\(s.billable),\(s.stage),\"\(note)\"")
-            }
-            try? rows.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-        }
-    }
 }
 
 // MARK: - The window

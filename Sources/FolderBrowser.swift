@@ -145,11 +145,16 @@ struct FolderBrowser: View {
         return labels.filter { $0.lowercased().contains(q) }
     }
 
-    /// True when the query already names a section exactly, so the
+    /// True when the query already names a LIVE section exactly, so the
     /// "start a new one" row would be noise.
     private var exactMatchExists: Bool {
         guard !q.isEmpty else { return false }
-        return store.allLabels.contains { $0.lowercased() == q }
+        // §3: "exists" means LIVE. `allLabels` still carries deleted and
+        // archived names, and a gate that counted those suppressed the Start
+        // row for exactly the names a user most wants to recreate — a freed
+        // name got no row, so it could never come back. Pressing the row
+        // reclaims the name for real (the store fix); history stays put.
+        return store.liveSectionNames().contains(q)
     }
 
     private var startNewRow: some View {

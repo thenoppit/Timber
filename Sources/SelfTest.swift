@@ -1187,6 +1187,26 @@ struct TimberSelfTest {
             guard clears(fall.touch, [fall.skyTop, fall.skyMid]) else { return false }
             return true
         }())
+        // The bush's berry is set INSIDE the body, so its band set is the
+        // bush itself: it must clear the bush and bush shade it grows in.
+        // Measured minima: winter 0.339, spring 0.380, summer 0.342,
+        // fall 0.334 — floor 0.30 with margin. The old grid shared the
+        // weather's `R` key; spring's deep rose sat 0.033 from the bush
+        // shade — a dead pixel wearing a berry's name.
+        check("§4: the bush's fruit clears the bush it grows in", {
+            func lum(_ c: NSColor) -> CGFloat {
+                guard let r = c.usingColorSpace(.deviceRGB) else { return 0 }
+                return 0.299 * r.redComponent + 0.587 * r.greenComponent
+                     + 0.114 * r.blueComponent
+            }
+            for s in [ForestSeason.winter, .spring, .summer, .fall] {
+                let p = ForestPalette.forSeason(s)
+                for band in [p.bush, p.bushShade] {
+                    if abs(lum(p.bushFruit) - lum(band)) < 0.30 { return false }
+                }
+            }
+            return true
+        }())
         // Each season's touch must differ from its own sky — the failure this
         // caught was blossom pink 0.031 from a pastel sky, i.e. invisible.
         check("§4: no season's touch is the same colour as its own sky", {
@@ -1288,6 +1308,100 @@ struct TimberSelfTest {
         check("§3b: the rustle has more beats than the breeze",
               Motion.rustleFrames.count > Motion.swayFrames.count)
 
+        // MARK: §3d — the ground strip under the showcase tree
+        //
+        // The strip is its own grid stacked beneath the tree at layout level,
+        // not ground folded into the tree grids: filled area has to stay
+        // monotonic across the ladder, and the recolour passes forbid
+        // additions. Everything below measures the strip against the colours it
+        // actually lands on, because a tuft that matches what it sits on is an
+        // invisible pixel with no error.
+        check("§3d: the strip fits the TreeDetail frame beside the tallest rung", {
+            // The row count comes from the real grids, not a literal: tallest
+            // ladder rung plus strip, times scale 4, has to fit the 96 px frame.
+            let tallest = TreeSpecies.allCases
+                .flatMap { $0.stages }
+                .map { $0.count }
+                .max() ?? 0
+            return tallest * 4 + ForestScene.stripRows * 4 <= 96
+        }())
+        check("§3d: the strip is a uniform 24-column by 4-row grid", {
+            ForestScene.groundRows.count == ForestScene.stripRows
+                && ForestScene.groundRows.allSatisfy { $0.count == ForestScene.stripWidth }
+        }())
+        check("§3d: the strip is one connected piece of ground", {
+            // 4-connected flood fill. A tuft that drifts off the surface row
+            // reads as a floater here long before the eye catches it.
+            let rows = ForestScene.groundRows
+            let h = rows.count, w = ForestScene.stripWidth
+            func solid(_ x: Int, _ y: Int) -> Bool {
+                guard y >= 0, y < h, x >= 0, x < w else { return false }
+                let c = Array(rows[y])[x]
+                return c != "." && c != " "
+            }
+            var seen = Array(repeating: Array(repeating: false, count: w), count: h)
+            var stack = [(0, 0)]
+            while let (x, y) = stack.popLast() {
+                guard solid(x, y), !seen[y][x] else { continue }
+                seen[y][x] = true
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    stack.append((x + dx, y + dy))
+                }
+            }
+            var filled = 0
+            for y in 0..<h { for x in 0..<w where solid(x, y) { filled += 1 } }
+            // Full-bleed by design — no transparent pixel in the ground — and
+            // every filled cell reached by the flood.
+            return filled == h * w
+                && (0..<h).allSatisfy { y in (0..<w).allSatisfy { x in !solid(x, y) || seen[y][x] } }
+        }())
+        check("§3d: every strip character exists in every season's palette", {
+            let chars = Set(ForestScene.groundRows.joined())
+            for s in ForestSeason.allCases {
+                let pal = ForestScene.scenePalette(ForestPalette.forSeason(s))
+                for c in chars where pal[c] == nil { return false }
+            }
+            return true
+        }())
+        check("§3d: the tufts clear the ground they land in", {
+            // Each tuft pixel is measured against the EXACT colour it replaces:
+            // the tuft set is the diff between the stamped strip and the same
+            // strip before its tufts, so the placement rule is proved by the
+            // measurement instead of asserted.
+            //
+            // A per-pixel minimum-Δ gate is not available here — in spring and
+            // fall `grass` and `groundShade` are the same colour, so those
+            // pixels read 0.000 whatever the tuft does. The gate is therefore a
+            // COUNT of clearing pixels per season. Measured minima are 11 of 36
+            // (spring and fall; winter 21, summer 22), so the floor is 9 with
+            // margin — the same shape as §4's touch gate.
+            func lum(_ c: NSColor) -> CGFloat {
+                guard let r = c.usingColorSpace(.deviceRGB) else { return 0 }
+                return 0.299 * r.redComponent + 0.587 * r.greenComponent
+                     + 0.114 * r.blueComponent
+            }
+            for s in ForestSeason.allCases {
+                let pal = ForestScene.scenePalette(ForestPalette.forSeason(s))
+                let bare = ForestScene.groundBase(season: s)
+                guard bare.count == ForestScene.stripRows else { return false }
+                var hits = 0, tufts = 0
+                for (y, row) in ForestScene.groundRows.enumerated() {
+                    let stamped = Array(row), base = Array(bare[y])
+                    guard stamped.count == base.count else { return false }
+                    for x in 0..<stamped.count where stamped[x] != base[x] {
+                        tufts += 1
+                        guard let t = pal[stamped[x]], let b = pal[base[x]] else { return false }
+                        if abs(lum(t) - lum(b)) >= 0.25 { hits += 1 }
+                    }
+                }
+                // 36 tuft pixels: three 5-wide tufts, 12 cells each. A smaller
+                // number means a tuft landed on a cell that already matched.
+                if tufts != 36 { return false }
+                if hits < 9 { return false }
+            }
+            return true
+        }())
+
         // The sway is a pure function of (beat, lane): four phases, cycling.
         check("motion: sway settles at rest on the first phase",
               Motion.sway(beat: 0, lane: 0) == 0)
@@ -1345,6 +1459,263 @@ struct TimberSelfTest {
                                             snowy: true, sway: 1)
             return again === snowSwayA
         }())
+
+        // MARK: §3c — ambient life, the weekly summary, and milestones
+        //
+        // The scene's extra life is stamped by the REAL builder (rows()), so
+        // these pins measure placement the way the app renders it: gulls and
+        // butterflies land in the bands their colours were measured against,
+        // winter gets none, and the same inputs always produce the same
+        // plate. The summary and the milestones are pure derivations — the
+        // strings and the thresholds are pinned, not eyeballed.
+        check("§3c: spring gulls and butterflies land in their measured bands", {
+            for day in [0, 3, 6] { for d in 0..<4 {
+                let rows = ForestScene.rows(season: .spring, day: day, drift: d)
+                var gulls = 0, moths = 0
+                for (y, row) in rows.enumerated() {
+                    for c in row {
+                        if c == "K" { if y > 1 { return false }; gulls += 1 }
+                        if c == "Y" {
+                            if y < ForestScene.horizon || y > ForestScene.horizon + 1 { return false }
+                            moths += 1
+                        }
+                    }
+                }
+                if gulls == 0 || moths == 0 { return false }
+            } }
+            return true
+        }())
+        check("§3c: summer butterflies fly high — fireflies keep the grass", {
+            for day in [0, 3, 6] { for d in 0..<4 {
+                let rows = ForestScene.rows(season: .summer, day: day, drift: d)
+                var moths = 0
+                for (y, row) in rows.enumerated() {
+                    for c in row {
+                        if c == "Y" { if y > 2 { return false }; moths += 1 }
+                        if c == "K" || c == "J" { return false }
+                    }
+                }
+                if moths == 0 { return false }
+            } }
+            return true
+        }())
+        check("§3c: fall birds cross the indigo, above the leaf line", {
+            for day in [0, 3, 6] { for d in 0..<4 {
+                let rows = ForestScene.rows(season: .fall, day: day, drift: d)
+                var birds = 0
+                for (y, row) in rows.enumerated() {
+                    for c in row {
+                        if c == "J" { if y > 1 { return false }; birds += 1 }
+                        if c == "K" || c == "Y" { return false }
+                    }
+                }
+                if birds == 0 { return false }
+            } }
+            return true
+        }())
+        check("§3c: winter gets no birds or butterflies — the snow is its ambient life", {
+            for day in [0, 3, 6] { for d in 0..<4 {
+                let rows = ForestScene.rows(season: .winter, day: day, drift: d)
+                for row in rows {
+                    for c in row { if c == "K" || c == "J" || c == "Y" { return false } }
+                }
+            } }
+            return true
+        }())
+        check("§3c: the ambient grid is deterministic — same inputs, same plate", {
+            for s in ForestSeason.allCases { for day in [0, 6] { for d in 0..<4 {
+                if ForestScene.rows(season: s, day: day, drift: d)
+                   != ForestScene.rows(season: s, day: day, drift: d) { return false }
+            } } }
+            return true
+        }())
+        check("§3c: ambient life clears the bands it lands in", {
+            func lum(_ c: NSColor) -> CGFloat {
+                guard let r = c.usingColorSpace(.deviceRGB) else { return 0 }
+                return 0.299 * r.redComponent + 0.587 * r.greenComponent
+                     + 0.114 * r.blueComponent
+            }
+            func clears(_ a: NSColor, _ b: NSColor) -> Bool {
+                abs(lum(a) - lum(b)) >= 0.20
+            }
+            let sp = ForestPalette.forSeason(.spring)
+            let su = ForestPalette.forSeason(.summer)
+            let fa = ForestPalette.forSeason(.fall)
+            // Spring gulls over the pale sky top and its dithered mid…
+            guard clears(sp.farTree, sp.skyTop), clears(sp.farTree, sp.skyMid)
+            else { return false }
+            // …spring moths over the lit ground…
+            guard clears(sp.touch, sp.groundTop) else { return false }
+            // …summer moths over the dusk sky…
+            guard clears(su.touch, su.skyTop), clears(su.touch, su.skyMid)
+            else { return false }
+            // …and fall birds over the indigo sky, above the leaf band.
+            guard clears(fa.bushSnow, fa.skyTop), clears(fa.bushSnow, fa.skyMid)
+            else { return false }
+            return true
+        }())
+        check("§3c: the weekly summary reads like the rundown, not a report", {
+            guard WeeklySummary.hoursText(9000) == "2h 30m" else { return false }
+            guard WeeklySummary.hoursText(2880) == "48m" else { return false }
+            guard WeeklySummary.hoursText(3600) == "1h" else { return false }
+            guard WeeklySummary.bodyText(seconds: 9000, sessions: 1, trees: 1)
+                  == "2h 30m focused · 1 session · 1 tree grew" else { return false }
+            guard WeeklySummary.bodyText(seconds: 3600, sessions: 4, trees: 0)
+                  == "1h focused · 4 sessions" else { return false }
+            return true
+        }())
+        check("§3c: milestones derive from the log — an empty log earns nothing", {
+            guard AchievementBook.unlockedIDs(AchievementStats()).isEmpty else { return false }
+            var s = AchievementStats(); s.sessions = 1
+            guard AchievementBook.unlockedIDs(s) == ["first-sprout"] else { return false }
+            s = AchievementStats(); s.sessions = 100; s.seconds = 200_000
+            guard AchievementBook.unlockedIDs(s) == Set([
+                "first-sprout", "green-thumb", "deep-roots",
+                "grove-keeper", "old-growth", "century"]) else { return false }
+            return true
+        }())
+        check("§3c: the streak counts consecutive days, not sessions", {
+            let cal = Calendar.current
+            let now = Date()
+            func probe(_ daysAgo: Int) -> FocusSession {
+                let d = cal.date(byAdding: .day, value: -daysAgo, to: now) ?? now
+                return FocusSession(label: "probe", speciesRaw: "oak",
+                                    start: d, end: d, durationSec: 60, stage: 1)
+            }
+            guard AchievementBook.streakDays(from: [probe(0), probe(1)]) == 2 else { return false }
+            guard AchievementBook.streakDays(from: [probe(0), probe(2)]) == 1 else { return false }
+            guard AchievementBook.streakDays(from: [probe(1), probe(2)]) == 2 else { return false }
+            guard AchievementBook.streakDays(from: []) == 0 else { return false }
+            return true
+        }())
+
+        // MARK: §1–§5 — the ask's five areas
+
+        // §1: the ask says when inactivity began and offers the two ways
+        // out; the buttons live under the category the delegate listens for.
+        check("§1: the ask names the moment inactivity began",
+              IdleWatcher.offerTitle("14:32") == "Inactive since 14:32")
+        check("§1: the ask offers both ways out — stop there, or keep going",
+              IdleWatcher.offerBody(since: "14:32", label: "Lab", minutes: 12)
+                  .contains("Stop the timer there, or keep it running?"))
+        check("§1: the ask's buttons carry the category the delegate listens for",
+              RewindActions.category.identifier == NotifDelegate.rewindCategory
+                  && RewindActions.rewindTitle == "Stop at last seen"
+                  && RewindActions.ignoreTitle == "Ignore")
+
+        // §2: the export picker's plan maths — ranges, titles, file names,
+        // the Desktop default, and rows that carry the range's totals.
+        let planCal = Calendar.current
+        let planAnchor = planCal.date(from: DateComponents(year: 2026, month: 12, day: 26))!
+        let planWeek = ExportPlan.bounds(kind: .week, anchor: planAnchor, offset: 0, calendar: planCal)
+        check("§2: the week range runs Monday to Monday, like the forest's week",
+              planCal.component(.day, from: planWeek.from) == 21
+                  && planCal.component(.hour, from: planWeek.from) == 0
+                  && planCal.component(.day, from: planWeek.to) == 28)
+        check("§2: stepping the range back moves it a whole period",
+              ExportPlan.bounds(kind: .week, anchor: planAnchor, offset: -1, calendar: planCal).from
+                  == planCal.date(byAdding: .day, value: -7, to: planWeek.from)!)
+        let planMonth = ExportPlan.bounds(kind: .month, anchor: planAnchor, offset: 0, calendar: planCal)
+        let planYear = ExportPlan.bounds(kind: .year, anchor: planAnchor, offset: 0, calendar: planCal)
+        check("§2: the month and year ranges are calendar periods",
+              planCal.component(.day, from: planMonth.from) == 1
+                  && planCal.component(.hour, from: planMonth.from) == 0
+                  && planCal.component(.year, from: planYear.from) == 2026
+                  && planCal.component(.month, from: planYear.to) == 1)
+        check("§2: the picker titles read like the spec — This week, December 2026, 2026",
+              ExportPlan.title(kind: .week, anchor: planAnchor, offset: 0, calendar: planCal) == "This week"
+                  && ExportPlan.title(kind: .month, anchor: planAnchor, offset: 0, calendar: planCal) == "December 2026"
+                  && ExportPlan.title(kind: .year, anchor: planAnchor, offset: 0, calendar: planCal) == "2026"
+                  && ExportPlan.title(kind: .week, anchor: planAnchor, offset: -1, calendar: planCal)
+                      .hasPrefix("Week of "))
+        check("§2: the file name carries the range, first day through last day",
+              ExportPlan.fileName(from: planYear.from, to: planYear.to, calendar: planCal)
+                  == "timber-export-2026-01-01_to_2026-12-31.csv")
+        check("§2: the default landing spot is the Desktop",
+              ExportPlan.defaultDirectory.lastPathComponent == "Desktop")
+        let planStore = SessionStore(dataDir: dir.appendingPathComponent("exportplan", isDirectory: true))
+        let planInside = planCal.date(byAdding: .day, value: 3, to: planWeek.from)!
+        planStore.recordPast(label: "Essay", start: planInside, durationSec: 1800)
+        planStore.recordPast(label: "Lab", start: planInside, durationSec: 600)
+        let planRows = ExportPlan.rows(store: planStore, from: planWeek.from, to: planWeek.to)
+        let essayRow = planRows.first { $0.label == "Essay" }
+        check("§2: the picker's rows carry the range's own totals",
+              planRows.count == 2 && essayRow?.minutes == 30 && essayRow?.sessions == 1)
+        let planChosen = ExportPlan.filteredSessions(
+            store: planStore, from: planWeek.from, to: planWeek.to, labels: ["Essay"])
+        check("§2: the preview is exactly the file — chosen sections inside the range",
+              planChosen.count == 1 && planChosen.first?.label == "Essay")
+
+        // §3: a name that was freed — deleted or archived — is reclaimed as
+        // a FRESH section, and it lands in Unfiled, ready to track.
+        let a3 = SessionStore(dataDir: dir.appendingPathComponent("a3", isDirectory: true))
+        a3.start(label: "Project")
+        a3.stop()
+        check("§3: a running section shows up under Unfiled",
+              a3.unfiledLabels.contains("Project"))
+        a3.deleteSection("Project")
+        a3.start(label: "Project")
+        a3.stop()
+        check("§3: a deleted name comes back fresh in Unfiled",
+              a3.unfiledLabels.contains("Project") && a3.folderName(for: "Project") == nil)
+        a3.start(label: "Archive")
+        a3.stop()
+        a3.setSectionArchived("Archive", true)
+        a3.start(label: "Archive")
+        a3.stop()
+        check("§3: an archived name comes back unarchived and unfiled",
+              a3.unfiledLabels.contains("Archive")
+                  && !a3.archivedSectionNames.contains("Archive")
+                  && a3.folderName(for: "Archive") == nil)
+        check("§3: the reclaimed runs are the new section's — the old history stands",
+              a3.sessions.filter { $0.label == "Project" }.count == 2
+                  && a3.sessions.filter { $0.label == "Archive" }.count == 2)
+
+        // §4: a note added while recording is stored with the session,
+        // survives a rewind, and rides along in the CSV.
+        let n4 = SessionStore(dataDir: dir.appendingPathComponent("a4", isDirectory: true))
+        n4.start(label: "Lab")
+        n4.activeNotes = "the slow one"
+        n4.stop()
+        check("§4: a note added while recording is saved with the session",
+              n4.sessions.last?.notes == "the slow one")
+        check("§4: a session without a note keeps an empty one — optional, never missing",
+              SessionStore(dataDir: dir.appendingPathComponent("a4b", isDirectory: true))
+                  .sessions.allSatisfy { $0.notes == "" })
+        let n4b = SessionStore(dataDir: dir.appendingPathComponent("a4c", isDirectory: true))
+        let n4t0 = Date().addingTimeInterval(-3600)
+        n4b.rewindProbeStart(label: "Draft", start: n4t0)
+        n4b.activeNotes = "keep this part"
+        _ = n4b.rewind(to: n4t0.addingTimeInterval(1800))
+        check("§4: stopping at last seen carries the note to the trimmed session",
+              n4b.sessions.last?.notes == "keep this part"
+                  && n4b.sessions.last?.durationSec == 1800)
+        let n4c = SessionStore(dataDir: dir.appendingPathComponent("a4d", isDirectory: true))
+        let n4s = n4c.recordPast(label: "A, B", start: Date().addingTimeInterval(-60), durationSec: 60)
+        n4c.update(n4s.id, label: "A, B", start: n4s.start, end: n4s.end,
+                   notes: "say \"hi\", again", billable: false)
+        let n4lines = n4c.csvText(sessions: n4c.sessions).split(separator: "\n").map(String.init)
+        check("§4: the CSV carries the note as its own column, quoted like the rest",
+              n4lines.first == "date,start,end,duration_min,label,notes,billable,rate_per_hour,earnings"
+                  && n4lines.count == 2
+                  && n4lines[1].contains("\"A, B\"")
+                  && n4lines[1].contains("\"say \"\"hi\"\", again\""))
+
+        // §5: the detail window's live view — the condition, the day it
+        // watches, and the growth it feeds.
+        let l5 = SessionStore(dataDir: dir.appendingPathComponent("a5", isDirectory: true))
+        let idx = planCal.dateComponents([.day], from: l5.weekStart, to: Date()).day ?? 0
+        let l5snap = l5.treeDetail(dayIndex: idx)?.feedsLive(from: l5) ?? false
+        check("§5: nothing running, the detail window holds its snapshot", l5snap == false)
+        l5.rewindProbeStart(label: "Live", start: Date().addingTimeInterval(-600))
+        let l5info = l5.treeDetail(dayIndex: idx)
+        check("§5: a running session that feeds today's tree flips the live view on",
+              l5info?.feedsLive(from: l5) == true && l5info?.isToday == true)
+        check("§5: the live tree grows with the running session — real time, real minutes",
+              (l5info?.totalSec ?? 0) >= 590)
+        l5.discard()
+        let l5after = l5.treeDetail(dayIndex: idx)?.feedsLive(from: l5) ?? false
+        check("§5: the live view stops the moment the run does", l5after == false)
 
         // MARK: Preview sheets
         let paths = writePreviews()
