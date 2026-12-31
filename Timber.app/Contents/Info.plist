@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key><string>Timber</string>
+    <key>CFBundleIconFile</key><string>Timber</string>
     <key>CFBundleDisplayName</key><string>Timber</string>
     <key>CFBundleIdentifier</key><string>com.theolocke.timber</string>
     <key>CFBundleExecutable</key><string>Timber</string>

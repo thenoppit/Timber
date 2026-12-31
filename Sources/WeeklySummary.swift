@@ -62,6 +62,10 @@ enum WeeklySummaryScheduler {
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
         let request = UNNotificationRequest(identifier: WeeklySummary.identifier,
                                             content: content, trigger: trigger)
-        centre.add(request)
+        centre.add(request) { error in
+            if let error {
+                NSLog("Timber: weekly summary FAILED to add — %@", error.localizedDescription)
+            }
+        }
     }
 }

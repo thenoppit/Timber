@@ -848,6 +848,19 @@ struct TimberSelfTest {
         check("rewind: tree grew for the trimmed day",
               rstore.dayLogs(inWeek: 0).first?.sessions.count ?? 0 >= 1)
 
+        // The corrected end time must be PERSISTED, not merely a display
+        // change: a fresh store over the same directory has to read the
+        // trimmed session back. The end gets a second of slack because the
+        // on-disk ISO8601 stamp may drop sub-second precision.
+        let rewindReload = SessionStore(dataDir: rdir)
+        check("rewind: trimmed session survives a reload",
+              rewindReload.sessions.count == 1
+                  && abs((rewindReload.sessions.first?.end ?? .distantPast)
+                         .timeIntervalSince(walked)) < 1.0
+                  && rewindReload.sessions.first?.durationSec == 2400)
+        check("rewind: day total is the trimmed time after reload",
+              rewindReload.dayLogs(inWeek: 0).first?.totalSec == 2400)
+
         // A rewind that lands before the session began records nothing rather
         // than a negative session.
         rstore.rewindProbeStart(label: "RewindProbe2", start: t0)
@@ -869,6 +882,19 @@ struct TimberSelfTest {
         let cEnd = clamped?.end ?? .distantPast
         check("rewind: clamped to now, never the future", cEnd >= clampFrom && cEnd <= clampTo)
         check("rewind: clamped session is still positive", (clamped?.durationSec ?? 0) > 0)
+
+        // MARK: Icon — the bundle icon the notification centre shows
+
+        // The .icns must exist in the repo and build.sh must copy it into
+        // the bundle and wire CFBundleIconFile, or notifications fall back
+        // to the generic app icon. Relative paths: the selftest runs from
+        // the repo root (build.sh cds there first).
+        let icnsURL = URL(fileURLWithPath: "Resources/Timber.icns")
+        let icnsSize = (try? icnsURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        check("icon: Resources/Timber.icns exists and is a real icon", icnsSize > 10_000)
+        let buildSh = (try? String(contentsOf: URL(fileURLWithPath: "build.sh"), encoding: .utf8)) ?? ""
+        check("icon: build.sh copies the icon and wires CFBundleIconFile",
+              buildSh.contains("Timber.icns") && buildSh.contains("CFBundleIconFile"))
 
         // MARK: Archive — hide, restore, forget; sessions survive all three
 
@@ -1602,6 +1628,13 @@ struct TimberSelfTest {
               RewindActions.category.identifier == NotifDelegate.rewindCategory
                   && RewindActions.rewindTitle == "Stop at last seen"
                   && RewindActions.ignoreTitle == "Ignore")
+        // The sum-of-two-sources bug: mouse and key idle readings count from
+        // their own last event, so idle time is the MINIMUM — summing them
+        // fired the offer at half the configured threshold.
+        check("§1: idle time is the min of the two sources, not the sum",
+              IdleWatcher.idleSeconds(mouse: 600, key: 360) == 360
+                  && IdleWatcher.idleSeconds(mouse: 100, key: 400) == 100
+                  && IdleWatcher.idleSeconds(mouse: 240, key: 240) == 240)
 
         // §2: the export picker's plan maths — ranges, titles, file names,
         // the Desktop default, and rows that carry the range's totals.

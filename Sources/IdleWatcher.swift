@@ -98,18 +98,38 @@ final class IdleWatcher {
         RunLoop.main.add(t, forMode: .common)
         timer = t
         requestPermission()
+        let s = SettingsStore.shared
+        NSLog("Timber: idle watcher started — enabled=%d, threshold=%.0f min, notifications=%d",
+              s.idleWatchEnabled ? 1 : 0, s.idleMinutes, s.notificationsEnabled ? 1 : 0)
     }
 
     func requestPermission() {
-        centre.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        centre.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            // The failure that hid this bug for two specs: an unsigned app
+            // gets didGrant:0 hasError:1 here and every notification after
+            // it fails silently. Log it so the next break is visible.
+            NSLog("Timber: notification authorization granted=%d error=%@",
+                  granted ? 1 : 0, error?.localizedDescription ?? "none")
+        }
     }
 
     /// Seconds since the last keyboard or mouse event.
+    ///
+    /// Each CGEventSource answers "how long since THIS device type was last
+    /// used", so the most recent input is the LATER of the two events and the
+    /// idle time is the MINIMUM of the two readings. Summing them (the first
+    /// attempt here) double-counts every second both devices were idle, so
+    /// the offer fired at half the configured threshold.
+    static func idleSeconds(mouse: Double, key: Double) -> Double {
+        min(mouse, key)
+    }
+
     static func idleSeconds() -> Double {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-                                                eventType: .mouseMoved)
-            + CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-                                                      eventType: .keyDown)
+        let mouse = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                            eventType: .mouseMoved)
+        let key = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                          eventType: .keyDown)
+        return idleSeconds(mouse: mouse, key: key)
     }
 
     private func tick() {
@@ -135,6 +155,8 @@ final class IdleWatcher {
 
         let since = Date().addingTimeInterval(-idle)
         offeredFor = store.activeStart
+        NSLog("Timber: idle crossed — %.0fs idle >= %.0fs threshold; posting the offer",
+              idle, threshold)
         postOffer(store: store, since: since, idleSeconds: idle)
     }
 
